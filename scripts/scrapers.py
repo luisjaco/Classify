@@ -7,6 +7,8 @@ from urllib3.util.retry import Retry
 import time
 from functools import reduce
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 
 # -------- #
 # COMMANDS - FROM HOME DIRECTORY
@@ -91,10 +93,10 @@ class Scraper():
                 if len(res) > 0:
                     has_jobs += 1
                     total_jobs += len(res)
-                print(f'{i:<4} {self._truncate(slug, 40):<40}           valid              total: {len(res)}')
+                print(f"{i:<4} {self._truncate(slug, 40):<40}           \033[92mvalid              total: {len(res)}\033[0m")
             else:
                 self.INVALID.add(slug)
-                print(f'{i:<4} {self._truncate(slug, 40):<40}           invalid            error: {res}')
+                print(f"{i:<4} {self._truncate(slug, 40):<40}           \033[91minvalid            error: [{res}]\033[0m")
 
             # - update
             results[slug] = res
@@ -124,7 +126,7 @@ class Scraper():
 
         return results
 
-    def process():
+    def process() -> pd.DataFrame:
         # process jobs into a single-row format.
         raise NotImplementedError
 
@@ -148,7 +150,7 @@ class Scraper():
 
         # save as csv
         print(f'saving results to "{self.csv_out}"')
-        processed.to_csv(self.csv_out)
+        processed.to_csv(self.csv_out, index_label='id')
         print(f'results saved to "{self.csv_out}"')
         return processed   
 
@@ -240,6 +242,7 @@ class Greenhouse(Scraper):
 
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
+        df['source'] = 'greenhouse'
         # remove duplicates
         #   duplicates may occur in instances where we have two slugs with different capitilzation 
         #   within our company slug file.
@@ -344,6 +347,7 @@ class SmartRecruiters(Scraper):
 
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
+        df['source'] = 'smart_recruiters'
         # remove duplicates
         #   duplicates may occur in instances where we have two slugs with different capitilzation 
         #   within our company slug file.
@@ -428,6 +432,7 @@ class Ashby(Scraper):
 
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
+        df['source'] = 'ashby'
         # remove duplicates
         #   duplicates may occur in instances where we have two slugs with different capitilzation 
         #   within our company slug file.
@@ -512,6 +517,7 @@ class Breezy(Scraper):
 
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
+        df['source'] = 'breezy'
         # remove duplicates
         #   duplicates may occur in instances where we have two slugs with different capitilzation 
         #   within our company slug file.
@@ -596,6 +602,7 @@ class Recruitee(Scraper):
 
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
+        df['source'] = 'recruitee'
         # remove duplicates
         #   duplicates may occur in instances where we have two slugs with different capitilzation 
         #   within our company slug file.
@@ -605,10 +612,19 @@ class Recruitee(Scraper):
 
 # -------- #
 
+def run_all():
+    '''Run all scrapers concurrently.'''
+    scrapers = [
+        Greenhouse
+    ]
+
+
 def main(ats, csv_in, csv_out, limit):
     scraper = None
 
     match ats:
+        case 'all':
+            run_all()
         case 'greenhouse':
             scraper = Greenhouse(csv_in, csv_out)
         case 'smartrecruiters':
@@ -629,10 +645,17 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Fetch job postings for an ATS system.")
 
     parser.add_argument('ats', help='e.g. greenhouse')
-    parser.add_argument('--csv-in', required=True, help='CSV file to get company information from.')
-    parser.add_argument('--csv-out', required=True, help='CSV file to write results to.')
+    parser.add_argument('--csv-in', help='CSV file to get company information from.')
+    parser.add_argument('--csv-out', help='CSV file to write results to.')
+    parser.add_argument('--all-dir', help='Directory used when "all" is used.')
     parser.add_argument('--limit', type=int, default=-1, help='Maximum companies to scrape. -1 for all companies. Default=-1')
+
 
     args = parser.parse_args()
 
+    #TODO concurrency
+
     main(args.ats, args.csv_in, args.csv_out, args.limit)
+
+
+    
