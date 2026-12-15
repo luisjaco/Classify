@@ -5,45 +5,35 @@ from collections import defaultdict
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import time
-from functools import reduce
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
+import sys
+import threading # for save exits
 
 # -------- #
-# COMMANDS - FROM HOME DIRECTORY
+# COMMAND - FROM ROOT
 
-# GREENHOUSE
-# python ./scripts/scrapers.py greenhouse --csv-in ./data/companies/greenhouse.csv --csv-out ./data/jobs/greenhouse_jobs.csv
-
-# SMARTRECRUITERS
-# python ./scripts/scrapers.py smartrecruiters --csv-in ./data/companies/smartrecruiters.csv --csv-out ./data/jobs/smartrecruiters_jobs.csv
-
-# ASHBY
-# python ./scripts/scrapers.py ashby --csv-in ./data/companies/ashby.csv --csv-out ./data/jobs/ashby_jobs.csv
-
-# BREEZY
-# python ./scripts/scrapers.py breezy --csv-in ./data/companies/breezy.csv --csv-out ./data/jobs/breezy_jobs.csv
-
-# RECRUITEE
-# python ./scripts/scrapers.py recruitee --csv-in ./data/companies/recruitee.csv --csv-out ./data/jobs/recruitee_jobs.csv
-
+# python ./scripts/scrapers.py all --in-dir ./data/companies --out-dir ./data/jobs
+# python ./scripts/scrapers.py all --in-dir ./data/companies --out-dir ./data/jobs --limit 5
 # -------- #
 
 class Scraper():
     '''Base scraper class.'''
-    def __init__(self, csv_in: str, csv_out: str):
+    def __init__(self, in_dir: str, out_dir: str, stop_event: threading.Event | None = None):
             '''Intialize a scraper instance.
 
             Params:
-                csv_in: 
+                in_dir: 
                     str - Filepath to a company-data csv for the corresponding ATS system.
     
-                csv_out:
+                out_dir:
                     str - Filepath to desired results location.
             '''
+            self.stop_event = stop_event or threading.Event()
+            csv_in = os.path.join(in_dir, self.ATS + "_companies.csv")
             self.df = pd.read_csv(csv_in)
-            self.csv_out = csv_out
+            self.csv_out = os.path.join(out_dir, self.ATS + '_jobs.csv')
             self.session = requests.Session()
             retries = Retry(total=3, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])
             self.session.mount('https://', HTTPAdapter(max_retries=retries))
@@ -57,7 +47,8 @@ class Scraper():
 
     def get_jobs(
             self,
-            limit: int= -1
+            limit: int= -1,
+            verbose: bool=True,
         ) -> dict:
         '''Scrape platform for jobs using the defined inputs. Override function if not using slug 
         format.
@@ -65,10 +56,13 @@ class Scraper():
         Params:
             limit:
                 int=-1 - Limit of companies to check. -1 to search all possible companies.
-            
+            verbose:
+                bool=True - Whether or not to print output
         Returns:
             dict - A dictionary of results. results[company_identifier] = job list | error code
         '''
+        # honor verbose
+        vprint = print if verbose else lambda *args, **kwargs : None
 
         # --- create variables
         self.INVALID = set() # invalid company identifiers
@@ -81,9 +75,9 @@ class Scraper():
 
         # --- begin scrape
         start_time = time.time()
-        print('id   slug                                               response           total/error')
+        vprint('id   slug                                               response           total/error')
         for slug in self.df.slug:
-            if i == limit: break
+            if i == limit or self.stop_event.is_set(): break
             # - fetch
             res = self.fetch(slug) # should return a list of jobs, or an int with an error code
 
@@ -93,10 +87,10 @@ class Scraper():
                 if len(res) > 0:
                     has_jobs += 1
                     total_jobs += len(res)
-                print(f"{i:<4} {self._truncate(slug, 40):<40}           \033[92mvalid              total: {len(res)}\033[0m")
+                vprint(f"{i:<4} {self._truncate(slug, 40):<40}           \033[92mvalid\033[0m              {len(res)}")
             else:
                 self.INVALID.add(slug)
-                print(f"{i:<4} {self._truncate(slug, 40):<40}           \033[91minvalid            error: [{res}]\033[0m")
+                vprint(f"{i:<4} {self._truncate(slug, 40):<40}           \033[91minvalid            [{res}]\033[0m")
 
             # - update
             results[slug] = res
@@ -108,11 +102,10 @@ class Scraper():
 
         self.SCRAPE_TIME = end_time - start_time
 
-
         # --- print stats
-        print('-'*103)
+        vprint('-'*103)
         if i > 0:
-            print(f'''scrape results:
+            vprint(f'''{self.ATS} scrape results:
     scraping time:        {end_time-start_time:.1f}s ({(end_time-start_time) / 60:.2f}m)
     scraped slugs:        {i}
     total jobs:           {total_jobs}
@@ -122,7 +115,7 @@ class Scraper():
     invalid:              {len(self.INVALID)} ({(len(self.INVALID)/i)*100:.1f}%)
 ''')
         else:
-            print('no jobs scraped.')
+            vprint('no jobs scraped.')
 
         return results
 
@@ -133,27 +126,31 @@ class Scraper():
     def run(
             self,
             limit: int=-1,
+            verbose: bool=True,
         ) -> pd.DataFrame:
-        '''Will perform the entire scraping and processing loop. Saves results to *self.csv_out*.
+        '''Will perform the entire scraping and processing loop. Saves results to *self.out_dir*.
         
         Params:
             limit:
                 int=-1 - Limit of company slugs to check. -1 to search all possible slugs.
-
+            verbose:
+                bool=True - Whether or not to print output
         Returns:
                     pd.DataFrame - DataFrame containing processed scrape information. DataFrame will contain
                     the following columns: [slug, company_name, title, board_id, url, date_posted, 
                     date_scraped]
         '''
-        unprocessed = self.get_jobs(limit)
+        # honor verbose
+        vprint = print if verbose else lambda *args, **kwargs : None
+        unprocessed = self.get_jobs(limit, verbose)
         processed = self.process(unprocessed)
 
         # save as csv
-        print(f'saving results to "{self.csv_out}"')
+        vprint(f'saving results to "{self.csv_out}"')
         processed.to_csv(self.csv_out, index_label='id')
-        print(f'results saved to "{self.csv_out}"')
-        return processed   
-
+        vprint(f'results saved to "{self.csv_out}"')
+        return processed
+    
     def get_invalid(self) -> set[str]:
         return self.INVALID
 
@@ -173,9 +170,10 @@ class Greenhouse(Scraper):
             **.2s** delay.
     '''
     DELAY=0.2 
-    
-    def __init__(self, csv_in: str, csv_out: str):
-        super().__init__(csv_in, csv_out)
+    ATS='greenhouse'
+
+    def __init__(self, in_dir: str, out_dir: str, stop_event: threading.Event | None = None):
+        super().__init__(in_dir, out_dir, stop_event)
 
     def fetch(self, slug: str) -> list | int:
         '''Will fetch a companies job listings using the Greenhouse Job Board API.
@@ -189,7 +187,7 @@ class Greenhouse(Scraper):
         '''
         try:
             # retrieve
-            res = self.session.get(f'https://boards-api.greenhouse.io/v1/boards/{slug}/jobs')
+            res = self.session.get(f'https://boards-api.greenhouse.io/v1/boards/{slug}/jobs', timeout=10)
 
             # detect error
             res.raise_for_status()
@@ -200,7 +198,7 @@ class Greenhouse(Scraper):
         except requests.exceptions.HTTPError as e:
             return res.status_code
         except Exception as e:
-            print(f'------ unknown error occured for value {slug}: {e}')
+            print(f"-{self.ATS}- error occured (code: {res.status_code}) for value {slug}: {e}")
             return -1
 
     def process(
@@ -218,14 +216,12 @@ class Greenhouse(Scraper):
             the following columns: [slug, company_name, title, board_id, url, date_posted, 
             date_scraped]
         '''
-        df = pd.DataFrame(columns=['slug', 'company_name', 'title', 'board_id', 'url', 'date_posted', '_company_key'])
-
+        rows = []
         # iterate through all slugs, and extract information from all valid job listings
         for slug in results.keys():
             jobs = results[slug]
             # process jobs
             if isinstance(jobs, list) and len(jobs) > 0:
-                rows = []
                 for job in jobs:
                     data = {
                         'slug':             slug,
@@ -237,9 +233,8 @@ class Greenhouse(Scraper):
                         '_company_key':     str(job['company_name']).strip().lower()
                     }
                     rows.append(data)
-                rows_df = pd.DataFrame(rows)
-                df = pd.concat([df, rows_df], ignore_index=True)
 
+        df = pd.DataFrame(rows)
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
         df['source'] = 'greenhouse'
@@ -258,8 +253,10 @@ class SmartRecruiters(Scraper):
         Smart recruiters lists an allowed 10 requests per second. We will use a **0.1s** delay.
     '''
     DELAY=0.1
-    def __init__(self, csv_in: str, csv_out: str):
-        super().__init__(csv_in, csv_out)
+    ATS="smartrecruiters"
+
+    def __init__(self, in_dir: str, out_dir: str, stop_event: threading.Event | None = None):
+        super().__init__(in_dir, out_dir, stop_event)
 
     def fetch(self, slug: str) -> list | int:
         '''Will fetch a companies job listings.
@@ -288,8 +285,9 @@ class SmartRecruiters(Scraper):
                     params={
                         'limit': 100,
                         'offset': checked
-                        }
-                    )
+                        }, 
+                    timeout=10
+                )
     
                 # check 
                 res.raise_for_status()
@@ -305,7 +303,7 @@ class SmartRecruiters(Scraper):
         except requests.exceptions.HTTPError as e:
             return res.status_code
         except Exception as e:
-            print(f'------ unknown error occured for value {slug}: {e}')
+            print(f"-{self.ATS}- error occured (code: {res.status_code}) for value {slug}: {e}")
             return -1
 
     def process(
@@ -323,14 +321,12 @@ class SmartRecruiters(Scraper):
             the following columns: [slug, company_name, title, board_id, url, date_posted, 
             date_scraped]
         '''
-        df = pd.DataFrame(columns=['slug', 'company_name', 'title', 'board_id', 'url', 'date_posted', '_company_key'])
-        
+        rows = []    
         # iterate through all slugs, and extract information from all valid job listings
         for slug in results.keys():
             jobs = results[slug]
             # process jobs
             if isinstance(jobs, list) and len(jobs) > 0:
-                rows = []
                 for job in jobs:
                     data = {
                         'slug':             slug,
@@ -342,9 +338,8 @@ class SmartRecruiters(Scraper):
                         '_company_key':     str(job['company']['name']).strip().lower()
                     }
                     rows.append(data)
-                rows_df = pd.DataFrame(rows)
-                df = pd.concat([df, rows_df], ignore_index=True)
 
+        df = pd.DataFrame(rows)
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
         df['source'] = 'smart_recruiters'
@@ -363,8 +358,10 @@ class Ashby(Scraper):
     Ashby does not define a rate limit on their API website, we will use a **.2s** delay.
     '''
     DELAY=0.2
-    def __init__(self, csv_in: str, csv_out: str):
-        super().__init__(csv_in, csv_out)
+    ATS="ashby"
+
+    def __init__(self, in_dir: str, out_dir: str, stop_event: threading.Event | None = None):
+        super().__init__(in_dir, out_dir, stop_event)
 
     def fetch(self, slug: str) -> list | int:
         '''Will fetch a companies job listings.
@@ -379,7 +376,7 @@ class Ashby(Scraper):
         res = None
         try:
             # retrieve
-            res = self.session.get(f'https://api.ashbyhq.com/posting-api/job-board/{slug}')
+            res = self.session.get(f'https://api.ashbyhq.com/posting-api/job-board/{slug}', timeout=10)
 
             # detect error
             res.raise_for_status()
@@ -390,7 +387,7 @@ class Ashby(Scraper):
         except requests.exceptions.HTTPError as e:
             return res.status_code
         except Exception as e:
-            print(f'------ unknown error occured for value {slug}: {e}')
+            print(f"-{self.ATS}- error occured (code: {res.status_code}) for value {slug}: {e}")
             return -1
 
     def process(
@@ -408,14 +405,12 @@ class Ashby(Scraper):
             the following columns: [slug, company_name, title, board_id, url, date_posted, 
             date_scraped]
         '''
-        df = pd.DataFrame(columns=['slug', 'company_name', 'title', 'board_id', 'url', 'date_posted', '_company_key'])
-
+        rows = []
         # iterate through all slugs, and extract information from all valid job listings
         for slug in results.keys():
             jobs = results[slug]
             # process jobs
             if isinstance(jobs, list) and len(jobs) > 0:
-                rows = []
                 for job in jobs:
                     data = {
                         'slug':             slug,
@@ -427,9 +422,8 @@ class Ashby(Scraper):
                         '_company_key':     str(slug).lower()
                     }
                     rows.append(data)
-                rows_df = pd.DataFrame(rows)
-                df = pd.concat([df, rows_df], ignore_index=True)
 
+        df = pd.DataFrame(rows)
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
         df['source'] = 'ashby'
@@ -448,8 +442,10 @@ class Breezy(Scraper):
     Breezy defines an 100-requests/min rate limit, we will use a **0.6s** delay.
     '''
     DELAY=0.6
-    def __init__(self, csv_in: str, csv_out: str):
-        super().__init__(csv_in, csv_out)
+    ATS="breezy"
+
+    def __init__(self, in_dir: str, out_dir: str, stop_event: threading.Event | None = None):
+        super().__init__(in_dir, out_dir, stop_event)
 
     def fetch(self, slug: str) -> list | int:
         '''Will fetch a companies job listings.
@@ -464,7 +460,7 @@ class Breezy(Scraper):
         res = None
         try:
             # retrieve
-            res = self.session.get(f'https://{slug}.breezy.hr/json')
+            res = self.session.get(f'https://{slug}.breezy.hr/json', timeout=10)
             
             # detect error
             res.raise_for_status()
@@ -475,7 +471,7 @@ class Breezy(Scraper):
         except requests.exceptions.HTTPError as e:
             return res.status_code
         except Exception as e:
-            print(f'------ unknown error occured for value {slug}: {e}')
+            print(f"-{self.ATS}- error occured (code: {res.status_code}) for value {slug}: {e}")
             return -1
 
     def process(
@@ -493,14 +489,12 @@ class Breezy(Scraper):
             the following columns: [slug, company_name, title, board_id, url, date_posted, 
             date_scraped]
         '''
-        df = pd.DataFrame(columns=['slug', 'company_name', 'title', 'board_id', 'url', 'date_posted', '_company_key'])
-
+        rows = []
         # iterate through all slugs, and extract information from all valid job listings
         for slug in results.keys():
             jobs = results[slug]
             # process jobs
             if isinstance(jobs, list) and len(jobs) > 0:
-                rows = []
                 for job in jobs:
                     data = {
                         'slug':             slug,
@@ -512,9 +506,8 @@ class Breezy(Scraper):
                         '_company_key':     str(job['company']['name']).strip().lower()
                     }
                     rows.append(data)
-                rows_df = pd.DataFrame(rows)
-                df = pd.concat([df, rows_df], ignore_index=True)
 
+        df = pd.DataFrame(rows)
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
         df['source'] = 'breezy'
@@ -526,15 +519,17 @@ class Breezy(Scraper):
         return df
 
 class Recruitee(Scraper):
-    '''Recruitee (*breezy.com*) scraper.
+    '''Recruitee (*recruitee.com*) scraper.
     
     Rate limit
     ---
     Recruitee defines an 1000-requests/min rate limit, we will use a **0.1s** delay.
     '''
     DELAY=0.1
-    def __init__(self, csv_in: str, csv_out: str):
-        super().__init__(csv_in, csv_out)
+    ATS="recruitee"
+
+    def __init__(self, in_dir: str, out_dir: str, stop_event: threading.Event | None = None):
+        super().__init__(in_dir, out_dir, stop_event)
 
     def fetch(self, slug: str) -> list | int:
         '''Will fetch a companies job listings.
@@ -549,7 +544,7 @@ class Recruitee(Scraper):
         res = None
         try:
             # retrieve
-            res = self.session.get(f'https://{slug}.recruitee.com/api/offers/')
+            res = self.session.get(f'https://{slug}.recruitee.com/api/offers/', timeout=10)
             
             # detect error
             res.raise_for_status()
@@ -560,7 +555,7 @@ class Recruitee(Scraper):
         except requests.exceptions.HTTPError as e:
             return res.status_code
         except Exception as e:
-            print(f'------ unknown error occured for value {slug}: {e}')
+            print(f"-{self.ATS}- error occured (code: {res.status_code}) for value {slug}: {e}")
             return -1
 
     def process(
@@ -578,8 +573,7 @@ class Recruitee(Scraper):
             the following columns: [slug, company_name, title, board_id, url, date_posted, 
             date_scraped]
         '''
-        df = pd.DataFrame(columns=['slug', 'company_name', 'title', 'board_id', 'url', 'date_posted', '_company_key'])
-
+        rows = []
         # iterate through all slugs, and extract information from all valid job listings
         for slug in results.keys():
             jobs = results[slug]
@@ -597,9 +591,8 @@ class Recruitee(Scraper):
                         '_company_key':     str(job['company_name']).strip().lower()
                     }
                     rows.append(data)
-                rows_df = pd.DataFrame(rows)
-                df = pd.concat([df, rows_df], ignore_index=True)
 
+        df = pd.DataFrame(rows)
         # add timestamp
         df['date_scraped'] = pd.Timestamp.now(tz='UTC')
         df['source'] = 'recruitee'
@@ -612,29 +605,61 @@ class Recruitee(Scraper):
 
 # -------- #
 
-def run_all():
+def run_all(in_dir, out_dir, limit):
     '''Run all scrapers concurrently.'''
-    scrapers = [
-        Greenhouse
-    ]
+    stop_event = threading.Event()
 
+    try:
+        scrapers = [
+            cls(in_dir, out_dir, stop_event) 
+            for cls in (Greenhouse, SmartRecruiters, Ashby, Breezy, Recruitee)
+        ]
+    except Exception as e:
+        print(f"exception occured when creating scraper classes: {e}")
+        return
 
-def main(ats, csv_in, csv_out, limit):
+    executor = ThreadPoolExecutor(max_workers=len(scrapers))
+    print(f"Beginning concurrent scrape for {len(scrapers)} ATS systems.")
+
+    futures = {executor.submit(s.run, limit, False): s.ATS for s in scrapers}
+
+    try:
+        for future in as_completed(futures):
+            ats = futures[future]
+            try:
+                res = future.result()
+                print(f"\033[92m{ats} scrape complete: {len(res)} jobs.\033[0m")
+            except Exception as exc:
+                print(f"\033[91m{ats} scrape failed: {exc}")
+    except KeyboardInterrupt:
+        print("\nCtrl+C received, stopping scrapers...")
+        stop_event.set()
+        executor.shutdown(wait=True, cancel_futures=True)
+        print("all results saved to csv.")
+        print("stopped.")
+        return
+    executor.shutdown(wait=True)
+
+    print("-"*103)
+    print("all scrapers complete.")
+
+def main(ats, in_dir, out_dir, limit):
     scraper = None
 
     match ats:
         case 'all':
-            run_all()
+            run_all(in_dir, out_dir, limit)
+            return
         case 'greenhouse':
-            scraper = Greenhouse(csv_in, csv_out)
+            scraper = Greenhouse(in_dir, out_dir)
         case 'smartrecruiters':
-            scraper = SmartRecruiters(csv_in, csv_out)
+            scraper = SmartRecruiters(in_dir, out_dir)
         case 'ashby':
-            scraper = Ashby(csv_in, csv_out)
+            scraper = Ashby(in_dir, out_dir)
         case 'breezy':
-            scraper = Breezy(csv_in, csv_out)
+            scraper = Breezy(in_dir, out_dir)
         case 'recruitee':
-            scraper = Recruitee(csv_in, csv_out)
+            scraper = Recruitee(in_dir, out_dir)
         case _:
             print('Invalid ATS system.')
             return
@@ -644,18 +669,11 @@ def main(ats, csv_in, csv_out, limit):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Fetch job postings for an ATS system.")
 
-    parser.add_argument('ats', help='e.g. greenhouse')
-    parser.add_argument('--csv-in', help='CSV file to get company information from.')
-    parser.add_argument('--csv-out', help='CSV file to write results to.')
-    parser.add_argument('--all-dir', help='Directory used when "all" is used.')
+    parser.add_argument('ats', help="Use 'all' for all ATS, or use single ATS names. Ex: greenhouse")
+    parser.add_argument('--in-dir', help='Directory with ATS company name CSVs. Ex: greenhouse_companies.csv.')
+    parser.add_argument('--out-dir', help='Directory where scapers will output job CSVs. Ex: greenhouse_jobs.csv.')
     parser.add_argument('--limit', type=int, default=-1, help='Maximum companies to scrape. -1 for all companies. Default=-1')
-
 
     args = parser.parse_args()
 
-    #TODO concurrency
-
-    main(args.ats, args.csv_in, args.csv_out, args.limit)
-
-
-    
+    main(args.ats, args.in_dir, args.out_dir, args.limit)
