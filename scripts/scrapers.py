@@ -579,7 +579,6 @@ class Recruitee(Scraper):
             jobs = results[slug]
             # process jobs
             if isinstance(jobs, list) and len(jobs) > 0:
-                rows = []
                 for job in jobs:
                     data = {
                         'slug':             slug,
@@ -677,3 +676,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     main(args.ats, args.in_dir, args.out_dir, args.limit)
+
+# chore: handle empty string json cases, don't throw error.
+# chore: add time logs & log file
+
+# fix: recruitee saving
