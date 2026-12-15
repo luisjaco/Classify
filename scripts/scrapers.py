@@ -8,8 +8,9 @@ import time
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
-import sys
+import time
 import threading # for save exits
+import json
 
 # -------- #
 # COMMAND - FROM ROOT
@@ -30,6 +31,10 @@ class Scraper():
                 out_dir:
                     str - Filepath to desired results location.
             '''
+            ## directory check
+            if not os.path.exists(in_dir): raise FileNotFoundError("\"in_dir\" not found.")
+            if not os.path.exists(out_dir): raise FileNotFoundError("\"out_dir\" not found.")
+
             self.stop_event = stop_event or threading.Event()
             csv_in = os.path.join(in_dir, self.ATS + "_companies.csv")
             self.df = pd.read_csv(csv_in)
@@ -617,30 +622,60 @@ def run_all(in_dir, out_dir, limit):
         print(f"exception occured when creating scraper classes: {e}")
         return
 
+    history = {
+        s.ATS: {
+            "success": False,
+            "time_s": -1,
+            "total_jobs": -1
+        }
+        for s in scrapers
+    }
+
+    def handle(future):
+        ats = futures[future]
+        try:
+            ats_time = time.time()
+            res = future.result()
+            n_jobs = len(res)
+            print(f"\033[92m{ats} scrape complete: {n_jobs} jobs.\033[0m")
+            history[ats]["success"] = True
+            history[ats]["time_s"] = round(ats_time - start_time, 2)
+            history[ats]["total_jobs"] = n_jobs
+        except Exception as exc:
+            print(f"\033[91m{ats} scrape failed: {exc}")
+        handled.add(future)
+
+    start_time = time.time()
     executor = ThreadPoolExecutor(max_workers=len(scrapers))
     print(f"Beginning concurrent scrape for {len(scrapers)} ATS systems.")
-
     futures = {executor.submit(s.run, limit, False): s.ATS for s in scrapers}
-
+    
+    handled = set()
+    interrupted = False
     try:
         for future in as_completed(futures):
-            ats = futures[future]
-            try:
-                res = future.result()
-                print(f"\033[92m{ats} scrape complete: {len(res)} jobs.\033[0m")
-            except Exception as exc:
-                print(f"\033[91m{ats} scrape failed: {exc}")
+            handle(future)
+
     except KeyboardInterrupt:
         print("\nCtrl+C received, stopping scrapers...")
         stop_event.set()
+        interrupted = True
+        for future in as_completed(set(futures) - handled):
+            handle(future)
+    finally:
         executor.shutdown(wait=True, cancel_futures=True)
-        print("all results saved to csv.")
-        print("stopped.")
-        return
-    executor.shutdown(wait=True)
+
+    end_time = time.time()
+    history['total_time_s'] = round(end_time - start_time, 2)
+    history['timestamp'] = time.strftime("%Y-%m-%d_%H-%M-%S")
+
+    logfile = os.path.join(out_dir, "log.txt")
+    with open(logfile, "w") as f:
+        f.write(json.dumps(history, indent=4))
 
     print("-"*103)
-    print("all scrapers complete.")
+    print("stopped early." if interrupted else "all scrapers complete.")
+    
 
 def main(ats, in_dir, out_dir, limit):
     scraper = None
@@ -678,6 +713,3 @@ if __name__ == '__main__':
     main(args.ats, args.in_dir, args.out_dir, args.limit)
 
 # chore: handle empty string json cases, don't throw error.
-# chore: add time logs & log file
-
-# fix: recruitee saving
