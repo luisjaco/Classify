@@ -175,6 +175,7 @@ class Greenhouse(Scraper):
             **.2s** delay.
 
         ### Documentation:
+            https://docs.greenhouse.io/job-board.html#introduction
             
     '''
     DELAY=0.2 
@@ -259,6 +260,10 @@ class SmartRecruiters(Scraper):
     Rate limit:
     ---
         Smart recruiters lists an allowed 10 requests per second. We will use a **0.1s** delay.
+
+    Documentation:
+    ---
+        https://developers.smartrecruiters.com/docs/the-smartrecruiters-platform
     '''
     DELAY=0.1
     ATS="smartrecruiters"
@@ -361,9 +366,13 @@ class SmartRecruiters(Scraper):
 class Ashby(Scraper):
     '''Ashby (*ashbyhq.com*) scraper.
     
-    Rate limit
+    Rate limit:
     ---
-    Ashby does not define a rate limit on their API website, we will use a **.2s** delay.
+        Ashby does not define a rate limit on their API website, we will use a **.2s** delay.
+
+    Documentation:
+    ---
+        https://developers.ashbyhq.com/docs/public-job-posting-api
     '''
     DELAY=0.2
     ATS="ashby"
@@ -445,9 +454,15 @@ class Ashby(Scraper):
 class Breezy(Scraper):
     '''Breezy (*breezy.hr*) scraper.
     
-    Rate limit
+    Rate limit:
     ---
     Breezy defines an 100-requests/min rate limit, we will use a **0.6s** delay.
+
+    Documentation:
+    ---
+    https://developer.breezy.hr/reference/overview
+    This API interface actually does not allow unauthenticated requests. We use a "hacky" method 
+    based on the websites themselves. This may or may not be removed in the future.
     '''
     DELAY=0.6
     ATS="breezy"
@@ -532,6 +547,11 @@ class Recruitee(Scraper):
     Rate limit
     ---
     Recruitee defines an 1000-requests/min rate limit, we will use a **0.1s** delay.
+
+    Documentation:
+    ---
+    https://docs.recruitee.com/reference/quickstart
+    Like Breezy, we use a "hacky" method, which may or may not be removed in the future.
     '''
     DELAY=0.1
     ATS="recruitee"
@@ -717,3 +737,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     main(args.ats, args.in_dir, args.out_dir, args.limit)
+
+
+# TODO includeCompensation param in Ashby
+# TODO add more details in scraping for breezy, recruitee + other scrapers.
