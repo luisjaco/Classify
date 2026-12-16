@@ -15,8 +15,8 @@ import json
 # -------- #
 # COMMAND - FROM ROOT
 
-# python ./scripts/scrapers.py all --in-dir ./data/companies --out-dir ./data/jobs
-# python ./scripts/scrapers.py all --in-dir ./data/companies --out-dir ./data/jobs --limit 5
+# python ./scripts/scrape_companies.py all --in-dir ./data/companies --out-dir ./data/jobs
+# python ./scripts/scrape_companies.py all --in-dir ./data/companies --out-dir ./data/jobs --limit 5
 # -------- #
 
 class Scraper():
