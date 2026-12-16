@@ -630,6 +630,7 @@ def run_all(in_dir, out_dir, limit):
         }
         for s in scrapers
     }
+    total_jobs = 0
 
     def handle(future):
         ats = futures[future]
@@ -641,6 +642,7 @@ def run_all(in_dir, out_dir, limit):
             history[ats]["success"] = True
             history[ats]["time_s"] = round(ats_time - start_time, 2)
             history[ats]["total_jobs"] = n_jobs
+            total_jobs += n_jobs
         except Exception as exc:
             print(f"\033[91m{ats} scrape failed: {exc}")
         handled.add(future)
@@ -668,6 +670,7 @@ def run_all(in_dir, out_dir, limit):
     end_time = time.time()
     history['total_time_s'] = round(end_time - start_time, 2)
     history['timestamp'] = time.strftime("%Y-%m-%d_%H-%M-%S")
+    history['total_jobs'] = total_jobs
 
     logfile = os.path.join(out_dir, "log.txt")
     with open(logfile, "w") as f:
@@ -711,5 +714,3 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     main(args.ats, args.in_dir, args.out_dir, args.limit)
-
-# chore: handle empty string json cases, don't throw error.
