@@ -173,6 +173,9 @@ class Greenhouse(Scraper):
             Greenhouse defines no rate limit on their job board API, however they define a 
             50-per-10-second limit on their audit log API, so to respect this we will use a 
             **.2s** delay.
+
+        ### Documentation:
+            
     '''
     DELAY=0.2 
     ATS='greenhouse'
