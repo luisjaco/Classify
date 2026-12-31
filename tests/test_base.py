@@ -4,6 +4,8 @@ import pandas as pd
 import json
 from scrapers.base import Scraper
 
+### PATCHES
+
 FAKE_JOBS = {
         "acme-corp": [
             {"id": 101, "slug": "acme-corp", "title": "Data Analyst"},
@@ -45,6 +47,29 @@ FAKE_UNPROCESSED_JOBS = {
     ]
 }
 
+FAKE_JOB_DETAILS = {
+    101: {
+        "description": "Data Analyst job at NYU. Pays an OK amount of money.",
+        "salary": 65_000,
+        "years_experience": 1,
+    },
+    201: {
+        "description": "Junior Data Scientist at Globex. Build models on customer data using Python and SQL.",
+        "salary": 90_000,
+        "years_experience": 0,
+    },
+    202: {
+        "description": "ML Engineer at Globex. Deploy and monitor models in production with PyTorch and AWS.",
+        "salary": 130_000,
+        "years_experience": 3,
+    },
+    203: {
+        "description": "Analytics Intern at Globex. Summer internship, unpaid or stipend varies.",
+        "salary": None,
+        "years_experience": None,
+    },
+}
+
 class FakeScraper(Scraper):
     def __init__(self, JOBS):
         super().__init__(
@@ -75,7 +100,6 @@ class FakeScraper(Scraper):
     def _process_detail(self):
         "TODO"
         pass
-
 
 @pytest.fixture
 def fake():
@@ -120,18 +144,21 @@ def test_scrape_from_slugs(fake):
     assert first_row["board_id"] == 101
     assert first_row["slug"] == "acme-corp"
 
-
-# TODO, SHOULD FAIL
+@pytest.mark.xfail(reason="not implemented", strict=True)
 def test_get_job_details(fake):
     res, history = fake._get_job_details(FAKE_JOBS)
 
     assert isinstance(res, pd.DataFrame)
+    # okay, what would an implemented get_job_details do?
+    #   it would get some type of json result of new job details
 
+@pytest.mark.xfail(reason="not implemented", strict=True)
 def test_process_job_details(fake):
     res, history = fake._get_job_details(FAKE_JOBS)
 
     assert isinstance(res, pd.DataFrame)
 
+@pytest.mark.xfail(reason="not implemented", strict=True)
 def test_scrape_from_jobs(fake):
     res, history = fake.scrape_from_jobs(FAKE_JOBS)
 
